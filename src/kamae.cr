@@ -12,12 +12,11 @@
 # 2. Build fingerprint units from the residue list. One distance per decision:
 #    - 2 Å, complete linkage: a residue state, a loop-block state, and medoid
 #      redundancy (N_ij). Keep residues with more than one conformation
-#      (GLY/PRO never). PSIQUE only keeps helices out of blocks; a structure
-#      with no helix is still clustered. A non-helical fingerprint residue is
-#      mobile when N, Cα, and C have more than one state. Mobile residues
-#      within 5 Å of the pocket ligand that share a secondary-structure
-#      element, or are sequence neighbors, become one block, clustered on
-#      every heavy atom. A mobile residue that never contacts the ligand is
+#      (GLY/PRO never). A fingerprint residue is mobile when N, Cα, and C have
+#      more than one state. Mobile residues within 5 Å of the pocket ligand
+#      that are chain-contiguous through the site—site residues bridge freely;
+#      at most one non-site residue may intervene—become one block, clustered
+#      on every heavy atom. A mobile residue that never contacts the ligand is
 #      dropped.
 #    - The same 2 Å, single linkage, rare states only (step 3).
 #    - 5 Å: site radius, ligand contact, and the facing test.

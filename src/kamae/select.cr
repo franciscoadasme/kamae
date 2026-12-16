@@ -65,7 +65,7 @@ module Kamae
   end
 
   # Fingerprint *residues* of an already superimposed ensemble and select
-  # representatives. *frame* is the secondary-structure reference. Writes nothing.
+  # representatives. *frame* is the reference structure (e.g. for dig). Writes nothing.
   def self.select_receptors(
     structures : Array(Chem::Structure),
     residues : Array(ResId),
@@ -75,8 +75,8 @@ module Kamae
   end
 
   # Conformational states of an already superimposed ensemble. *frame* is the
-  # secondary-structure reference. Rows are `StateMatrix#fingerprints`.
-  # Writes nothing.
+  # reference structure used when resolving residue ids. Rows are
+  # `StateMatrix#fingerprints`. Writes nothing.
   def self.state_matrix(
     structures : Array(Chem::Structure),
     residues : Array(ResId),
@@ -87,8 +87,8 @@ module Kamae
     varying = find_variable_residues(structures, residues)
     raise Error.new("no site residue has multiple conformations") if varying.empty?
 
-    # Group non-helical residues whose backbone has more than one state
-    # into loop blocks; drop mobile residues that never contact the ligand.
+    # Group residues whose backbone has more than one state into loop blocks;
+    # drop mobile residues that never contact the ligand.
     analysis = analyze_backbone_mobility(structures, residues, varying, frame)
     units = build_fingerprint_units(varying, analysis)
     raise Error.new("loop blocks removed every fingerprint residue") if units.empty?
@@ -101,9 +101,8 @@ module Kamae
     matrix.prune_redundant
   end
 
-  # Loop blocks from non-helical fingerprint residues whose backbone (N, Cα, C)
+  # Loop blocks from fingerprint residues whose backbone (N, Cα, C)
   # has more than one complete-linkage state at 2 Å.
-  # PSIQUE only keeps helices out of blocks.
 
   # Connected group of mobile, ligand-contacting fingerprint residues.
   private record LoopBlock,
@@ -121,26 +120,22 @@ module Kamae
   # Per-residue mobility over the ensemble (used to decide loop blocks).
   private record ResidueMobility,
     resid : ResId,
-    sec : String,         # PSIQUE one-letter secondary-structure code
-    mobile : Bool,        # non-helical fingerprint residue with more than one backbone state
+    mobile : Bool,        # fingerprint residue with more than one backbone state
     ligand_contact : Bool # any heavy atom within SITE_RADIUS of the pocket ligand
 
-  # Mark non-helical fingerprint residues (*candidates*) whose backbone
+  # Mark fingerprint residues (*candidates*) whose backbone
   # (N, Cα, C) forms more than one complete-linkage state at 2 Å.
-  # A reference with no helix is still clustered.
   private def self.analyze_backbone_mobility(structures : Array(Chem::Structure), site : Array(ResId), candidates : Array(ResId), frame : Chem::Structure) : MobilityAnalysis
-    Chem::Protein::PSIQUE.assign(frame)
-
     fingerprint_resids = Set.new(candidates)
+    site_resids = Set.new(site)
     mobilities = [] of ResidueMobility
     candidates.each do |resid|
       residue = frame.dig?(resid)
       next unless residue && protein_like?(residue)
-      mobile = !residue.sec.type.helical? && backbone_state_count(structures, resid) > 1
+      mobile = backbone_state_count(structures, resid) > 1
       ligand_contact = mobile && contacts_ligand?(resid, structures, site, SITE_RADIUS)
       mobilities << ResidueMobility.new(
         resid: resid,
-        sec: residue.sec.type.code.to_s,
         mobile: mobile,
         ligand_contact: ligand_contact,
       )
@@ -148,7 +143,7 @@ module Kamae
 
     MobilityAnalysis.new(
       residues: mobilities,
-      loop_blocks: group_mobile_into_loop_blocks(mobilities, frame, fingerprint_resids),
+      loop_blocks: group_mobile_into_loop_blocks(mobilities, frame, fingerprint_resids, site_resids),
     )
   end
 
@@ -231,44 +226,53 @@ module Kamae
     cluster_resolved_unit(known.map { |i| structures[i] }, resids, site).try &.expand(known, structures.size)
   end
 
-  # Group *candidates* into connected components using two rules:
-  # - same secondary-structure element (gaps in the SSE that are absent from
-  #   *fingerprint_resids* are ignored), or
-  # - chain-contiguous through residues that are not in *fingerprint_resids*
-  #   (e.g. A:12 and A:14 join through A:13). A fingerprint residue that is not
-  #   itself a candidate breaks the path so rotamer columns are not absorbed.
+  # Group *candidates* into connected components by chain contiguity within the
+  # binding site. Site residues that are not fingerprint candidates are transparent
+  # bridges (e.g. A:12 and A:14 join through site residue A:13). At most one
+  # non-site residue may lie between successive candidates. A second non-site
+  # residue, a chain break, or a fingerprint residue that is not itself a
+  # candidate clears the path so distant site segments are not merged.
   private def self.connect_fingerprint_residues(
     candidates : Array(ResId),
     ref : Chem::Structure,
     fingerprint_resids : Set(ResId),
+    site_resids : Set(ResId),
   ) : Array(Array(ResId))
     return [] of Array(ResId) if candidates.empty?
     parent = {} of ResId => ResId
     candidates.each { |id| parent[id] = id }
 
-    ref.residues.each_secondary_structure(strict: false, handedness: false) do |segment, _|
-      in_sse = [] of ResId
-      segment.each do |residue|
-        in_sse << residue.id if parent.has_key?(residue.id)
-      end
-      in_sse.each_index { |i| union_find_merge(parent, in_sse[0], in_sse[i]) if i > 0 }
-    end
-
     prev_candidate = nil.as(ResId?)
+    nonsite_since_prev = 0
     last_residue = nil.as(Chem::Residue?)
     ref.residues.each do |residue|
       next unless protein_like?(residue)
       if last_residue && !last_residue.bonded?(residue)
         prev_candidate = nil
+        nonsite_since_prev = 0
       end
       last_residue = residue
-      if parent.has_key?(residue.id)
-        if previous = prev_candidate
-          union_find_merge(parent, previous, residue.id)
+      rid = residue.id
+      if parent.has_key?(rid)
+        if (previous = prev_candidate) && nonsite_since_prev <= 1
+          union_find_merge(parent, previous, rid)
         end
-        prev_candidate = residue.id
-      elsif fingerprint_resids.includes?(residue.id)
+        prev_candidate = rid
+        nonsite_since_prev = 0
+      elsif fingerprint_resids.includes?(rid)
         prev_candidate = nil
+        nonsite_since_prev = 0
+      elsif site_resids.includes?(rid)
+        # non-fingerprint site residue: transparent bridge
+      else
+        # non-site residue: allow at most one between candidates
+        if prev_candidate
+          nonsite_since_prev += 1
+          if nonsite_since_prev > 1
+            prev_candidate = nil
+            nonsite_since_prev = 0
+          end
+        end
       end
     end
 
@@ -351,11 +355,12 @@ module Kamae
     mobilities : Array(ResidueMobility),
     ref : Chem::Structure,
     fingerprint_resids : Set(ResId),
+    site_resids : Set(ResId),
   ) : Array(LoopBlock)
     contacting = mobilities
       .select { |m| m.mobile && m.ligand_contact && fingerprint_resids.includes?(m.resid) }
       .map(&.resid)
-    connect_fingerprint_residues(contacting, ref, fingerprint_resids).map do |resids|
+    connect_fingerprint_residues(contacting, ref, fingerprint_resids, site_resids).map do |resids|
       LoopBlock.new(resids: resids, ligand_contact: true)
     end
   end

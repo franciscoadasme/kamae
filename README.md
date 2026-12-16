@@ -90,7 +90,7 @@ multi-structure file, or a directory of them.
 | `-r`, `--residues LIST` | Binding-site residues (`A:64,A:135`, insertion codes as `A:14A`) or a `.txt` file with that list. Auto-detected when omitted.                                |
 | `--prealigned`          | Skip the site alignment (structures already superimposed).                                                                                                   |
 | `--renumber[=REF]`      | Give the site chains consistent chain ids and residue numbering after `REF`, a FASTA or structure file (chosen from the ensemble when omitted). Needs MAFFT. |
-| `--reference PATH`      | Structure used as the frame for alignment and secondary structure. A structure given to `--renumber` sets this as well.                                      |
+| `--reference PATH`      | Structure used as the frame for alignment. A structure given to `--renumber` sets this as well.                                                              |
 | `-o`, `--output PREFIX` | Output path prefix.                                                                                                                                          |
 
 Examples:
@@ -143,7 +143,7 @@ Kamae.select_medoids(structures, matrix) # one structure per stance kept for doc
 ```
 
 `Kamae.select_receptors` runs the last two steps and returns the structures.
-`frame` is a `Chem::Structure` in the ensemble, used for secondary structure and alignment.
+`frame` is a `Chem::Structure` in the ensemble, used as the reference for alignment.
 Failures raise `Kamae::Error`.
 
 ## Protocol
@@ -162,7 +162,7 @@ Failures raise `Kamae::Error`.
     codes) of a reference structure, or the positions of a FASTA
     sequence. Residues absent from the reference take the free numbers
     in between, or insertion codes.
-  - The frame used for alignment and secondary structure is set with
+  - The frame used for alignment is set with
     `--reference`, or by a structure given to `--renumber` (which
     overrides `--reference`). It is not added to the ensemble when it is
     not already among the inputs. A FASTA given to `--renumber` only
@@ -204,12 +204,13 @@ Failures raise `Kamae::Error`.
 - **Fingerprint units.** Only site residues with more than one
   conformation are candidates (each residue clustered alone at 2 Å,
   complete linkage, before any filter; GLY and PRO are never clustered).
-  PSIQUE is used only to keep helices out of loop blocks. A non-helical
-  candidate is mobile when its backbone (N, Cα, C) has more than one
+  A candidate is mobile when its backbone (N, Cα, C) has more than one
   complete-linkage state at 2 Å. Mobile residues within 5 Å of the pocket
-  ligand that share a secondary-structure element, or are sequence
-  neighbors, become one block (every heavy atom). A mobile residue that
-  never contacts the ligand is dropped.
+  ligand that are chain-contiguous through the site join into one block
+  (every heavy atom): non-candidate site residues bridge freely, and at most
+  one non-site residue may intervene. A second non-site gap, a chain break,
+  or a non-candidate fingerprint residue clears the path. A mobile residue
+  that never contacts the ligand is dropped.
 
 - **Unit states.** Each unit's in-place heavy-atom conformations are
   clustered (hierarchical, complete linkage at 2 Å). Then:

@@ -167,7 +167,7 @@ class Options
   # Structure or FASTA sequence for renumbering (set while parsing).
   property renumber_ref : Chem::Structure | String | Nil = nil
   property renumber_label : String? = nil
-  # Frame for alignment and PSIQUE (set while parsing when a path is given).
+  # Frame for alignment (set while parsing when a path is given).
   property reference : Chem::Structure? = nil
 end
 
@@ -221,7 +221,7 @@ begin
         abort "error: #{str} is not a FASTA (.fasta, .fa, .faa) or structure file"
       end
     end
-    parser.on("--reference PATH", "Structure used as the frame for alignment and PSIQUE") do |str|
+    parser.on("--reference PATH", "Structure used as the frame for alignment") do |str|
       if opts.renumber_ref.is_a?(Chem::Structure)
         Kamae::Log.warn { "--renumber overrides --reference=#{str}" }
       else
