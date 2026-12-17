@@ -8,7 +8,7 @@ authors:
 dependencies:
   chem:
     github: franciscoadasme/chem.cr
-    branch: master
+    branch: fix/covalent-bond-tolerance
   hclust:
     github: franciscoadasme/hclust
 

@@ -77,7 +77,15 @@ module Chem
     # never part of a ligand. Bonds are guessed first when a hetero residue
     # has none.
     def detect_ligands(criteria : LigandCriteria = LigandCriteria.default) : Array(AtomView)
-      guess_bonds(perceive_order: false) if missing_hetero_bonds?
+      if missing_hetero_bonds?
+        # Connectivity for the whole CT (protein templates are wiped; PrepWizard
+        # rebuilds protein Lewis). Heavy-heavy tolerance in chem covers
+        # elongated PDB bonds (e.g. 1UYK C–F).
+        guess_bonds(perceive_order: false)
+        # Nucleotides / phosphates need P=O orders and O charges; perceive on
+        # each HET alone so missing ligand hydrogens do not poison the protein.
+        assign_hetero_bond_orders_and_charges!
+      end
 
       candidates = residues.reject do |residue|
         name = residue.name.strip
@@ -113,6 +121,43 @@ module Chem
     private def covalent_link?(bond : Bond) : Bool
       a, b = bond.atoms
       !bond.order.zero? && !monatomic?(a.residue) && !monatomic?(b.residue)
+    end
+
+    # Re-perceive bond orders for multi-atom hetero residues in isolation,
+    # then copy orders back. Formal charges are copied only for P/O/S so
+    # under-valent C/N (missing H in PDB) do not get bogus charges that
+    # break Epik/mmlewis (see 1BYQ ADP).
+    private def assign_hetero_bond_orders_and_charges! : Nil
+      residues.each do |residue|
+        next if residue.protein? || residue.solvent?
+        next if residue.atoms.any?(&.hydrogen?)
+        heavies = residue.atoms.select(&.heavy?)
+        next unless heavies.size > 1
+
+        isolated = Structure.build do
+          residue.atoms.each { |a| atom a.name, a.pos, element: a.element }
+        end
+        isolated.guess_bonds(perceive_order: true)
+        isolated.guess_formal_charges
+
+        by_name = residue.atoms.to_h { |a| {a.name, a} }
+        # Update intra-HET orders in place; keep inter-residue bonds
+        # (covalent ligands attached to protein).
+        isolated.bonds.each do |bond|
+          a, b = bond.atoms
+          fa = by_name[a.name]
+          fb = by_name[b.name]
+          if fa.bonded?(fb)
+            fa.bonds[fb].order = bond.order
+          else
+            fa.bonds.add fb, order: bond.order
+          end
+        end
+        isolated.atoms.each do |a|
+          next unless a.element.phosphorus? || a.element.oxygen? || a.element.sulfur?
+          by_name[a.name].formal_charge = a.formal_charge
+        end
+      end
     end
 
     private def missing_hetero_bonds? : Bool

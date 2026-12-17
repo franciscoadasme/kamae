@@ -2,7 +2,7 @@ version: 2.0
 shards:
   chem:
     git: https://github.com/franciscoadasme/chem.cr.git
-    version: 0.6.0+git.commit.b3fca915c8816bbad08f25f22cc06f3a6c0dd49c
+    version: 0.6.0+git.commit.a2cd4ae34417739319962c5a123e44ff8e627cc2
 
   hclust:
     git: https://github.com/franciscoadasme/hclust.git
